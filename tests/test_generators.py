@@ -100,6 +100,7 @@ def test_analyst_facing_feed_tags_are_explicit() -> None:
         "turris": "service abuse",
         "greensnow": "attack source",
         "rutgers": "attack source",
+        "netapi_honeypot": "attack source",
         "tor_bulk_exit": "tor exit",
         "tor_exit_addresses": "tor exit",
         "firehol_dm_tor": "tor exit",
@@ -124,6 +125,7 @@ def test_feed_usage_classes_are_conservative() -> None:
         "feodotracker",
         "maltrail_mass_scanner",
         "ipsum_level3",
+        "netapi_honeypot",
     }
     non_commercial = {
         "firehol_dshield",
@@ -400,6 +402,30 @@ def test_build_iprep_map_aggregates_in_feed_order_and_records_errors(tmp_path, m
         ("failed", 0, 0, "error"),
     ]
     assert result.stats[-1].error is not None
+
+
+def test_netapi_preserves_specific_feed_labels(tmp_path, monkeypatch) -> None:
+    now = datetime(2026, 6, 20, 12, 0, tzinfo=timezone.utc)
+    payloads = {
+        "netapi_honeypot": b"1.1.1.1\n4.2.2.2\n8.8.8.8\n9.9.9.9\n",
+        "firehol_php_dictionary_30d": b"1.1.1.1\n",
+        "firehol_stopforumspam_30d": b"8.8.8.8\n",
+        "turris": b"9.9.9.9\n",
+    }
+    feeds = tuple(feed for feed in IPREP_FEEDS if feed.name in payloads)
+
+    def fake_fetch_url(url, **kwargs):
+        return payloads[kwargs["cache_identity"]], url, 200, now
+
+    monkeypatch.setattr(generators, "fetch_url", fake_fetch_url)
+    result = build_iprep_map(tmp_path, feeds=feeds, cache_enabled=False)
+
+    assert result.output.read_text(encoding="utf-8") == (
+        '"1.1.1.1": "web scanner"\n'
+        '"4.2.2.2": "attack source"\n'
+        '"8.8.8.8": "forum spammer"\n'
+        '"9.9.9.9": "service abuse"\n'
+    )
 
 
 def test_run_all_continues_when_cve_download_fails(tmp_path, monkeypatch) -> None:

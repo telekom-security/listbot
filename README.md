@@ -514,7 +514,7 @@ Usage classes used by the profile filter:
 
 Initial conservative classification:
 
-- `unrestricted`: `feodotracker`, `maltrail_mass_scanner`, `ipsum_level3`
+- `unrestricted`: `feodotracker`, `maltrail_mass_scanner`, `ipsum_level3`, `netapi_honeypot`
 - `non_commercial`: `firehol_dshield`, `dshield`, `bitwire_outbound`, `turris`
 - `restricted`: `binary_defense_banlist`
 - `unknown`: all other IP reputation feeds
@@ -572,6 +572,7 @@ Initial conservative classification:
 | `botvrij` | [Botvrij IOC list](https://www.botvrij.eu/data/ioclist.ip-dst.raw) | `threat IOC` | Threat IOC destination IPs. | Botvrij describes the data as open-source IOCs; no explicit SPDX-style data license found. |
 | `alienvault_reputation` | [AlienVault reputation](https://reputation.alienvault.com/reputation.generic) | `bad reputation` | AlienVault IP reputation database. | AlienVault/LevelBlue OTX terms may apply; no explicit license in the feed header. |
 | `turris` | [Turris Sentinel Greylist](https://view.sentinel.turris.cz/greylist-data/greylist-latest.csv) | `service abuse` | Turris Sentinel service-abuse greylist data. | [CC BY-NC-SA 4.0](https://view.sentinel.turris.cz/greylist-data/LICENSE.txt); commercial offerings require contacting CZ.NIC. |
+| `netapi_honeypot` | [NetAPI honeypot attackers](https://netapi.com/api2/?method=compromised&dataset_type=ip) | `attack source` | IPv4 addresses that attacked NetAPI honeypot sensors in the last 48 hours, regenerated hourly. | [CC BY 4.0](https://netapi.com/compromised-ips/); attribution required. |
 | `firehol_anonymous` | [FireHOL anonymous](https://iplists.firehol.org/files/firehol_anonymous.netset) | `anonymizer` | Large anonymizer aggregate including Tor and open proxy sources; enrichment context, not a malware assertion. | FireHOL aggregate/mirror; upstream anonymizer-list licenses may vary. |
 
 The CVE map uses Emerging Threats Open `sid-msg.map`. The ET Open license file

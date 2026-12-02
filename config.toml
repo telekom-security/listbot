@@ -107,6 +107,7 @@ bitwire_outbound = true
 botvrij = true
 alienvault_reputation = true
 turris = true
+netapi_honeypot = true
 
 # Large anonymizer aggregate. Keep this late in feed order; it adds about 2.8M IPs.
 firehol_anonymous = false
