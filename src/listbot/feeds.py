@@ -497,12 +497,6 @@ IPREP_FEEDS: tuple[Feed, ...] = (
     Feed("greensnow", "http://blocklist.greensnow.co/greensnow.txt", "attack source"),
     Feed("rutgers", "https://report.cs.rutgers.edu/DROP/attackers", "attack source"),
     Feed(
-        "netapi_honeypot",
-        "https://netapi.com/api2/?method=compromised&dataset_type=ip",
-        "attack source",
-        usage_class="unrestricted",
-    ),
-    Feed(
         "dshield",
         "https://feeds.dshield.org/block.txt",
         "scan source",
@@ -573,6 +567,12 @@ IPREP_FEEDS: tuple[Feed, ...] = (
         "https://view.sentinel.turris.cz/greylist-data/greylist-latest.csv",
         "service abuse",
         usage_class="non_commercial",
+    ),
+    Feed(
+        "netapi_honeypot",
+        "https://netapi.com/api2/?method=compromised&dataset_type=ip",
+        "attack source",
+        usage_class="unrestricted",
     ),
     Feed(
         "firehol_anonymous",
