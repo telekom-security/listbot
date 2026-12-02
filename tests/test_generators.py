@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import bz2
+import http.client
 import json
 import os
 import stat
@@ -11,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from listbot.feeds import APPROVED_FEED_USAGE_CLASSES, APPROVED_IPREP_TAGS, FEED_NOTICES, Feed, IPREP_FEEDS
+from listbot.config import enabled_iprep_feeds, load_run_config
 from listbot import generators
 from listbot.generators import (
     BuildResult,
@@ -72,11 +74,8 @@ def test_analyst_facing_feed_tags_are_explicit() -> None:
         "neo23x0_c2": "C2 server",
         "cybercrime_tracker": "malware infra",
         "firehol_webclient": "malware infra",
-        "firehol_mwdomainlist": "malware host",
-        "firehol_cruzit": "web attacker",
         "firehol_dshield": "scan source",
         "dshield": "scan source",
-        "firehol_darklist": "attack source",
         "firehol_blocklist_de_apache": "web attacker",
         "firehol_blocklist_de_bots": "bot activity",
         "firehol_blocklist_de_ftp": "ftp abuse",
@@ -94,7 +93,6 @@ def test_analyst_facing_feed_tags_are_explicit() -> None:
         "firehol_stopforumspam_30d": "forum spammer",
         "firehol_stopforumspam_toxic": "spam network",
         "firehol_abusers_30d": "web abuse",
-        "firehol_cleantalk": "form spammer",
         "myip": "web blacklist",
         "botvrij": "threat IOC",
         "turris": "service abuse",
@@ -104,10 +102,9 @@ def test_analyst_facing_feed_tags_are_explicit() -> None:
         "tor_bulk_exit": "tor exit",
         "tor_exit_addresses": "tor exit",
         "firehol_dm_tor": "tor exit",
-        "firehol_proxylists": "open proxy",
-        "firehol_proxyrss": "open proxy",
-        "firehol_proxyspy": "open proxy",
-        "firehol_web_proxies": "open proxy",
+        "monosans_proxies": "open proxy",
+        "iplocate_proxies": "open proxy",
+        "btc_nodes": "bitcoin node",
         "firehol_socks_proxy": "open proxy",
         "firehol_sslproxies": "open proxy",
         "spys": "open proxy",
@@ -126,6 +123,7 @@ def test_feed_usage_classes_are_conservative() -> None:
         "maltrail_mass_scanner",
         "ipsum_level3",
         "netapi_honeypot",
+        "monosans_proxies",
     }
     non_commercial = {
         "firehol_dshield",
@@ -367,6 +365,184 @@ def test_cache_paths_preserve_dotted_identity_and_digest() -> None:
     assert raw_path.name.startswith("blocklist.de-")
     assert raw_path.name.endswith(".raw")
     assert metadata_path.name == f"{raw_path.stem}.json"
+
+
+def test_threatfox_without_key_is_skipped_without_request(tmp_path, monkeypatch) -> None:
+    feed = next(feed for feed in IPREP_FEEDS if feed.name == "threatfox_ip_port_recent")
+
+    def unexpected_request(*args, **kwargs):
+        raise AssertionError("ThreatFox must not be requested without a key")
+
+    monkeypatch.setattr(generators, "_open_url", unexpected_request)
+    result = build_iprep_map(tmp_path, feeds=(feed,), cache_enabled=False)
+
+    assert result.count == 0
+    assert result.stats[0].status == "skipped"
+    assert "key" in result.stats[0].error.lower()
+    assert "skipped" in result.notice_output.read_text(encoding="utf-8")
+
+
+def test_threatfox_uses_authenticated_api_and_extracts_only_ip_port_iocs(tmp_path, monkeypatch) -> None:
+    feed = next(feed for feed in IPREP_FEEDS if feed.name == "threatfox_ip_port_recent")
+    response = {
+        "query_status": "ok",
+        "data": [
+            {"ioc_type": "ip:port", "ioc": "8.8.8.8:443"},
+            {"ioc_type": "ip:port", "ioc": "1.1.1.1:80"},
+            {"ioc_type": "ip:port", "ioc": "10.0.0.1:443"},
+            {"ioc_type": "domain", "ioc": "9.9.9.9"},
+            {"ioc_type": "ip:port", "ioc": "2001:4860:4860::8888"},
+        ],
+    }
+
+    def fake_open(request, timeout):
+        assert request.full_url == "https://threatfox-api.abuse.ch/api/v1/"
+        assert request.get_method() == "POST"
+        assert request.get_header("Auth-key") == "test-key"
+        assert json.loads(request.data) == {"query": "get_iocs", "days": 7}
+        return _FakeResponse(json.dumps(response).encode(), request.full_url, 200)
+
+    monkeypatch.setattr(generators, "_open_threatfox", fake_open, raising=False)
+    result = build_iprep_map(tmp_path, feeds=(feed,), threatfox_auth_key="test-key", cache_dir=tmp_path / "cache")
+
+    assert result.output.read_text(encoding="utf-8") == (
+        '"1.1.1.1": "malware infra"\n"8.8.8.8": "malware infra"\n'
+    )
+    assert result.stats[0].status == "ok"
+    assert "test-key" not in result.notice_output.read_text(encoding="utf-8")
+    assert all(b"test-key" not in path.read_bytes() for path in tmp_path.rglob("*") if path.is_file())
+
+
+@pytest.mark.parametrize("response", [
+    b'{"query_status":"invalid_auth_key"}',
+    b'{"query_status":"ok","data":"invalid"}',
+    b'not-json',
+])
+def test_threatfox_rejects_api_errors_and_malformed_payloads(tmp_path, monkeypatch, response) -> None:
+    feed = next(feed for feed in IPREP_FEEDS if feed.name == "threatfox_ip_port_recent")
+    monkeypatch.setattr(
+        generators, "_open_threatfox",
+        lambda request, timeout: _FakeResponse(response, request.full_url, 200),
+        raising=False,
+    )
+
+    result = build_iprep_map(tmp_path, feeds=(feed,), threatfox_auth_key="test-key")
+
+    assert result.stats[0].status == "error"
+    assert result.count == 0
+    assert "test-key" not in (result.stats[0].error or "")
+
+
+def test_threatfox_truncated_response_records_feed_error(tmp_path, monkeypatch) -> None:
+    feed = next(feed for feed in IPREP_FEEDS if feed.name == "threatfox_ip_port_recent")
+
+    class TruncatedResponse(_FakeResponse):
+        def read(self):
+            raise http.client.IncompleteRead(b"partial", 100)
+
+    monkeypatch.setattr(
+        generators, "_open_threatfox",
+        lambda request, timeout: TruncatedResponse(b"", request.full_url, 200),
+    )
+
+    result = build_iprep_map(tmp_path, feeds=(feed,), threatfox_auth_key="test-key")
+
+    assert result.stats[0].status == "error"
+    assert result.count == 0
+
+
+def test_invalid_bitcoin_snapshot_reports_feed_error(tmp_path, monkeypatch) -> None:
+    feed = Feed("bitcoin_test", "https://example.test/bitcoin", "bitcoin node", parser="bitcoin_nodes")
+    now = datetime(2026, 12, 2, tzinfo=timezone.utc)
+    monkeypatch.setattr(generators, "fetch_url", lambda url, **kwargs: (b"<html>8.8.8.8</html>", url, 200, now))
+
+    result = build_iprep_map(tmp_path, feeds=(feed,), cache_enabled=False)
+
+    assert result.count == 0
+    assert result.stats[0].status == "error"
+
+
+def test_invalid_bitcoin_snapshot_is_not_reused_from_cache(tmp_path, monkeypatch) -> None:
+    feed = Feed("bitcoin_test", "https://example.test/bitcoin", "bitcoin node", parser="bitcoin_nodes")
+    responses = [
+        b"<html>temporary error</html>",
+        b'{"nodes":{"8.8.8.8:8333":[70016]}}',
+    ]
+    monkeypatch.setattr(
+        generators, "_open_url", lambda request, timeout: _FakeResponse(responses.pop(0), request.full_url, 200),
+    )
+
+    first = build_iprep_map(tmp_path / "out", feeds=(feed,), cache_dir=tmp_path / "cache")
+    second = build_iprep_map(tmp_path / "out", feeds=(feed,), cache_dir=tmp_path / "cache")
+
+    assert first.stats[0].status == "error"
+    assert second.output.read_text(encoding="utf-8") == '"8.8.8.8": "bitcoin node"\n'
+
+
+def test_truncated_bitcoin_gzip_does_not_abort_or_poison_cache(tmp_path, monkeypatch) -> None:
+    feeds = (
+        Feed("bitcoin_test", "https://example.test/bitcoin", "bitcoin node", parser="bitcoin_nodes"),
+        Feed("other", "https://example.test/other", "attack source"),
+    )
+    bitcoin_responses = [b"\x1f\x8bbroken", b'{"nodes":{"8.8.8.8:8333":[]}}']
+
+    def open_url(request, timeout):
+        payload = bitcoin_responses.pop(0) if request.full_url.endswith("/bitcoin") else b"1.1.1.1\n"
+        return _FakeResponse(payload, request.full_url, 200)
+
+    monkeypatch.setattr(generators, "_open_url", open_url)
+    first = build_iprep_map(tmp_path / "out", feeds=feeds, cache_dir=tmp_path / "cache")
+    second = build_iprep_map(tmp_path / "out", feeds=feeds, cache_dir=tmp_path / "cache")
+
+    assert [stat.status for stat in first.stats] == ["error", "ok"]
+    assert [stat.status for stat in second.stats] == ["ok", "ok"]
+    assert second.count == 2
+
+
+def test_truncated_public_feed_response_does_not_abort_other_feeds(tmp_path, monkeypatch) -> None:
+    feeds = (
+        Feed("bitcoin_test", "https://example.test/bitcoin", "bitcoin node", parser="bitcoin_nodes"),
+        Feed("other", "https://example.test/other", "attack source"),
+    )
+
+    class TruncatedResponse(_FakeResponse):
+        def read(self):
+            raise http.client.IncompleteRead(b"partial", 100)
+
+    def open_url(request, timeout):
+        if request.full_url.endswith("/bitcoin"):
+            return TruncatedResponse(b"", request.full_url, 200)
+        return _FakeResponse(b"1.1.1.1\n", request.full_url, 200)
+
+    monkeypatch.setattr(generators, "_open_url", open_url)
+    result = build_iprep_map(tmp_path, feeds=feeds, cache_enabled=False)
+
+    assert [stat.status for stat in result.stats] == ["error", "ok"]
+    assert result.count == 1
+
+
+def test_selected_replacement_feeds_generate_expected_labels(tmp_path, monkeypatch) -> None:
+    config = load_run_config(Path("config.toml"))
+    payloads = {
+        "monosans_proxies": b"http://1.1.1.1:8080\n",
+        "iplocate_proxies": b"socks5://8.8.8.8:1080\n",
+        "btc_nodes": b'{"nodes":{"9.9.9.9:8333":[70016]},"metadata":{"ip":"4.2.2.2"}}',
+    }
+    feeds = tuple(feed for feed in enabled_iprep_feeds(config) if feed.name in payloads)
+    assert {feed.name for feed in feeds} == set(payloads)
+
+    def fake_fetch(url, **kwargs):
+        return payloads[kwargs["cache_identity"]], url, 200, datetime(2026, 12, 2, tzinfo=timezone.utc)
+
+    monkeypatch.setattr(generators, "fetch_url", fake_fetch)
+    result = build_iprep_map(tmp_path, feeds=feeds, cache_enabled=False)
+
+    assert result.output.read_text(encoding="utf-8") == (
+        '"1.1.1.1": "open proxy"\n'
+        '"8.8.8.8": "open proxy"\n'
+        '"9.9.9.9": "bitcoin node"\n'
+    )
+    assert all(stat.status == "ok" for stat in result.stats)
 
 
 def test_build_iprep_map_aggregates_in_feed_order_and_records_errors(tmp_path, monkeypatch) -> None:

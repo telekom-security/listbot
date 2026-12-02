@@ -50,6 +50,7 @@ def main(argv: list[str] | None = None) -> int:
                 result = build_iprep_map(
                     Path(settings.run.output_dir),
                     feeds=enabled_iprep_feeds(settings),
+                    threatfox_auth_key=settings.feeds.threatfox_auth_key,
                     workers=settings.run.workers,
                     timeout=settings.run.timeout,
                     progress=progress,
@@ -88,6 +89,7 @@ def main(argv: list[str] | None = None) -> int:
                 cve_result, iprep_result, message, ok = run_all(
                     Path(settings.run.output_dir),
                     feeds=enabled_iprep_feeds(settings),
+                    threatfox_auth_key=settings.feeds.threatfox_auth_key,
                     workers=settings.run.workers,
                     timeout=settings.run.timeout,
                     suricata_version=settings.run.suricata_version,
@@ -445,10 +447,11 @@ def _print_cve_summary(console: Console, result: BuildResult) -> None:
 
 def _print_iprep_summary(console: Console, result: BuildResult) -> None:
     ok = sum(1 for stat in result.stats if stat.status == "ok")
-    errors = [stat for stat in result.stats if stat.status != "ok"]
+    errors = [stat for stat in result.stats if stat.status == "error"]
+    skipped = sum(1 for stat in result.stats if stat.status == "skipped")
     body = (
         f"[bold green]{result.count:,}[/bold green] IP reputations mapped\n"
-        f"[dim]Feeds:[/dim] {ok} ok, {len(errors)} failed\n"
+        f"[dim]Feeds:[/dim] {ok} ok, {len(errors)} failed, {skipped} skipped\n"
         f"[dim]YAML :[/dim] {result.output}\n"
         f"[dim]BZ2  :[/dim] {result.compressed_output}"
     )
@@ -467,10 +470,11 @@ def _print_iprep_summary(console: Console, result: BuildResult) -> None:
     table.add_column("Error")
     for stat in sorted(result.stats, key=lambda item: item.added, reverse=True):
         is_ok = stat.status == "ok"
-        status = "[bold green]ok[/bold green]" if is_ok else f"[bold red]{stat.status}[/bold red]"
+        color = "green" if is_ok else "yellow" if stat.status == "skipped" else "red"
+        status = f"[bold {color}]{stat.status}[/bold {color}]"
         extracted = f"{stat.extracted:,}" if is_ok else "-"
         added = f"[green]{stat.added:,}[/green]" if is_ok else "-"
-        error = "" if is_ok else f"[red]{stat.error or 'unknown error'}[/red]"
+        error = "" if is_ok else f"[{color}]{escape(stat.error or 'unknown error')}[/{color}]"
         table.add_row(stat.name, stat.tag, status, extracted, added, error)
     console.print(_panel(table, title="Feed Contributions", style="green" if not errors else "yellow"))
 

@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import io
+import json
+
 import pytest
 from rich.console import Console
 
 import listbot.cli as cli_module
+import listbot.generators as generators
 from listbot.cli import _config_from_args, _print_iprep_summary, _print_threshold_summary, build_parser
 from listbot.config import default_iprep_feed_config
 from listbot.generators import BuildResult, FeedStat
@@ -395,6 +399,57 @@ def test_iprep_summary_lists_all_feed_contributions(tmp_path) -> None:
     assert "failed_feed" in output
     assert "offline" in output
     assert output.index("second_feed") < output.index("first_feed")
+
+
+def test_iprep_summary_distinguishes_skipped_feeds(tmp_path) -> None:
+    console = Console(record=True, width=140, color_system=None)
+    result = BuildResult(
+        output=tmp_path / "iprep.yaml",
+        compressed_output=tmp_path / "iprep.yaml.bz2",
+        count=0,
+        stats=[FeedStat(
+            name="threatfox_ip_port_recent", tag="malware infra", status="skipped",
+            url="https://example.test", error="No ThreatFox key configured",
+        )],
+    )
+
+    _print_iprep_summary(console, result)
+
+    output = console.export_text()
+    assert "0 failed" in output
+    assert "1 skipped" in output
+    assert "No ThreatFox key configured" in output
+
+
+@pytest.mark.parametrize("command", ["run", "gen-iprep"])
+def test_cli_uses_configured_threatfox_key(tmp_path, monkeypatch, capsys, command) -> None:
+    feeds = {name: name == "threatfox_ip_port_recent" for name in default_iprep_feed_config()}
+    config = tmp_path / "listbot.toml"
+    config.write_text(
+        '[feeds]\nthreatfox_auth_key = "test-key"\n\n[feeds.iprep]\n'
+        + "\n".join(f"{name} = {str(enabled).lower()}" for name, enabled in feeds.items())
+        + "\n\n[thresholds]\nenabled = false\n\n[logging]\nenabled = false\n",
+        encoding="utf-8",
+    )
+
+    def fake_open(request, timeout):
+        assert request.get_header("Auth-key") == "test-key"
+        return io.BytesIO(json.dumps({
+            "query_status": "ok",
+            "data": [{"ioc_type": "ip:port", "ioc": "8.8.8.8:443"}],
+        }).encode())
+
+    monkeypatch.setattr(generators, "_open_threatfox", fake_open)
+    if command == "run":
+        from datetime import datetime, timezone
+        monkeypatch.setattr(
+            generators, "fetch_url",
+            lambda url, **kwargs: (b"1234 CVE-2026-1234\n", url, 200, datetime.now(timezone.utc)),
+        )
+
+    assert cli_module.main([command, "--config", str(config), "--output-dir", str(tmp_path / "out")]) == 0
+    assert (tmp_path / "out" / "iprep.yaml").read_text() == '"8.8.8.8": "malware infra"\n'
+    assert "test-key" not in capsys.readouterr().out
 
 
 def _write_config(

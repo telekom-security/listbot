@@ -3,12 +3,16 @@ from __future__ import annotations
 import bz2
 import concurrent.futures
 import hashlib
+import http.client
 import http.cookiejar
+import ipaddress
 import json
 import re
 import shutil
 import urllib.error
 import urllib.request
+import zipfile
+import zlib
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -30,6 +34,7 @@ class FetchResult:
     final_url: str | None = None
     retrieved_at: datetime | None = None
     error: str | None = None
+    skipped: bool = False
 
 
 @dataclass
@@ -75,6 +80,7 @@ def build_iprep_map(
     output_dir: Path,
     *,
     feeds: tuple[Feed, ...] = IPREP_FEEDS,
+    threatfox_auth_key: str = "",
     workers: int = 8,
     timeout: float = 30.0,
     progress: Any | None = None,
@@ -99,10 +105,15 @@ def build_iprep_map(
         cache_enabled=cache_enabled,
         cache_dir=cache_dir,
         cache_max_age=cache_max_age,
+        threatfox_auth_key=threatfox_auth_key,
     )
     parse_task = _add_progress_task(progress, "Parsing IP feeds", len(results))
     for result in results:
         feed = result.feed
+        if result.skipped:
+            stats.append(FeedStat(name=feed.name, tag=feed.tag, url=feed.url, status="skipped", error=result.error))
+            _advance_progress(progress, parse_task)
+            continue
         if result.error is not None or result.payload is None:
             stats.append(
                 FeedStat(
@@ -118,17 +129,29 @@ def build_iprep_map(
             _advance_progress(progress, parse_task)
             continue
 
-        texts = decode_payloads(result.payload)
-        indicators: set[str] = set()
-        for text in texts:
-            indicators.update(
-                extract_ipv4_indicators(
-                    text,
-                    max_network_hosts=feed.max_network_hosts,
-                    max_range_hosts=feed.max_range_hosts,
-                    parser=feed.parser,
+        try:
+            texts = decode_payloads(result.payload)
+            indicators: set[str] = set()
+            for text in texts:
+                indicators.update(
+                    extract_ipv4_indicators(
+                        text,
+                        max_network_hosts=feed.max_network_hosts,
+                        max_range_hosts=feed.max_range_hosts,
+                        parser=feed.parser,
+                    )
+                )
+        except (ValueError, EOFError, OSError, zipfile.BadZipFile, zlib.error) as exc:
+            if cache_enabled:
+                _delete_cache_entry(*_cache_paths(Path(cache_dir), feed.name, feed.url))
+            stats.append(
+                FeedStat(
+                    name=feed.name, tag=feed.tag, url=feed.url, status="error",
+                    final_url=result.final_url, retrieved_at=result.retrieved_at, error=str(exc),
                 )
             )
+            _advance_progress(progress, parse_task)
+            continue
 
         before = len(mapping)
         for ip in sorted(indicators):
@@ -254,6 +277,7 @@ def build_all_maps(
     output_dir: Path,
     *,
     feeds: tuple[Feed, ...] = IPREP_FEEDS,
+    threatfox_auth_key: str = "",
     workers: int = 8,
     timeout: float = 30.0,
     suricata_version: str = DEFAULT_SURICATA_VERSION,
@@ -283,6 +307,7 @@ def build_all_maps(
             build_iprep_map,
             output_dir,
             feeds=feeds,
+            threatfox_auth_key=threatfox_auth_key,
             workers=workers,
             timeout=timeout,
             progress=progress,
@@ -308,6 +333,7 @@ def run_all(
     output_dir: Path,
     *,
     feeds: tuple[Feed, ...] = IPREP_FEEDS,
+    threatfox_auth_key: str = "",
     workers: int = 8,
     timeout: float = 30.0,
     suricata_version: str = DEFAULT_SURICATA_VERSION,
@@ -327,6 +353,7 @@ def run_all(
     cve_result, iprep_result = build_all_maps(
         output_dir,
         feeds=feeds,
+        threatfox_auth_key=threatfox_auth_key,
         workers=workers,
         timeout=timeout,
         suricata_version=suricata_version,
@@ -659,10 +686,13 @@ def _fetch_feeds(
     cache_enabled: bool = True,
     cache_dir: Path | str = DEFAULT_CACHE_DIR,
     cache_max_age: str | timedelta = DEFAULT_CACHE_MAX_AGE,
+    threatfox_auth_key: str = "",
 ) -> list[FetchResult]:
     results: list[FetchResult | None] = [None] * len(feeds)
 
     def fetch_one(index: int, feed: Feed) -> tuple[int, FetchResult]:
+        if feed.name == "threatfox_ip_port_recent":
+            return index, _fetch_threatfox(feed, threatfox_auth_key, timeout)
         try:
             payload, final_url, _status, retrieved_at = fetch_url(
                 feed.url,
@@ -678,7 +708,7 @@ def _fetch_feeds(
                 final_url=final_url,
                 retrieved_at=retrieved_at,
             )
-        except (OSError, urllib.error.URLError, urllib.error.HTTPError) as exc:
+        except (OSError, urllib.error.URLError, urllib.error.HTTPError, http.client.HTTPException) as exc:
             return index, FetchResult(feed=feed, retrieved_at=datetime.now(timezone.utc), error=str(exc))
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, workers)) as executor:
@@ -689,6 +719,65 @@ def _fetch_feeds(
             _advance_progress(progress, progress_task)
 
     return [result for result in results if result is not None]
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _open_threatfox(request: urllib.request.Request, timeout: float) -> Any:
+    return urllib.request.build_opener(_NoRedirect()).open(request, timeout=timeout)
+
+
+def _fetch_threatfox(feed: Feed, auth_key: str, timeout: float) -> FetchResult:
+    if not auth_key.strip():
+        return FetchResult(feed=feed, skipped=True, error="No ThreatFox key configured")
+
+    request = urllib.request.Request(
+        feed.url,
+        data=json.dumps({"query": "get_iocs", "days": 7}).encode("utf-8"),
+        headers={"User-Agent": USER_AGENT, "Accept": "application/json", "Content-Type": "application/json",
+                 "Auth-Key": auth_key},
+    )
+    try:
+        with _open_threatfox(request, timeout) as response:
+            data = json.loads(response.read())
+        if not isinstance(data, dict):
+            raise ValueError("Invalid response")
+        if data.get("query_status") == "no_result":
+            records = []
+        elif data.get("query_status") == "ok" and isinstance(data.get("data"), list):
+            records = data["data"]
+        else:
+            raise ValueError("Invalid response")
+        addresses = set()
+        for record in records:
+            if not isinstance(record, dict) or record.get("ioc_type") != "ip:port":
+                continue
+            ioc = record.get("ioc")
+            if not isinstance(ioc, str):
+                continue
+            match = re.fullmatch(r"(\d{1,3}(?:\.\d{1,3}){3}):(\d{1,5})", ioc)
+            if match is None or not 1 <= int(match.group(2)) <= 65535:
+                continue
+            try:
+                ip = ipaddress.IPv4Address(match.group(1))
+            except ipaddress.AddressValueError:
+                continue
+            if ip.is_global:
+                addresses.add(str(ip))
+        return FetchResult(
+            feed=feed,
+            payload="\n".join(sorted(addresses)).encode("ascii"),
+            final_url=feed.url,
+            retrieved_at=datetime.now(timezone.utc),
+        )
+    except urllib.error.HTTPError as exc:
+        error = f"ThreatFox request failed (HTTP {exc.code})"
+    except (OSError, urllib.error.URLError, http.client.HTTPException, ValueError, UnicodeError):
+        error = "ThreatFox request failed or returned an invalid response"
+    return FetchResult(feed=feed, retrieved_at=datetime.now(timezone.utc), error=error)
 
 
 def _add_progress_task(progress: Any | None, description: str, total: int) -> Any | None:

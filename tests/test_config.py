@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 
@@ -229,6 +230,30 @@ def test_disabled_iprep_feed_is_not_selected() -> None:
     assert "feodotracker" not in {feed.name for feed in enabled_iprep_feeds(config)}
 
 
+def test_threatfox_key_survives_cli_config_merge() -> None:
+    config = parse_run_config(
+        _config_data("feeds", {"iprep": default_iprep_feed_config(), "threatfox_auth_key": "test-key"})
+    )
+
+    merged = merge_run_config(config, output_dir="other")
+
+    assert merged.feeds.threatfox_auth_key == "test-key"
+    assert "test-key" not in repr(merged)
+    assert "threatfox_ip_port_recent" in {feed.name for feed in enabled_iprep_feeds(merged)}
+
+
+def test_retired_feeds_are_not_selected_by_shipped_config() -> None:
+    config = load_run_config(Path("config.toml"))
+    selected = {feed.name for feed in enabled_iprep_feeds(config)}
+
+    assert selected.isdisjoint({
+        "sblam", "firehol_proxylists", "firehol_proxyrss", "firehol_proxyspy",
+        "firehol_web_proxies", "firehol_bitcoin", "firehol_cruzit", "firehol_mwdomainlist",
+        "firehol_darklist", "firehol_cleantalk",
+    })
+    assert "firehol_stopforumspam_30d" in selected
+
+
 @pytest.mark.parametrize("profile", sorted(VALID_FEED_USAGE_PROFILES))
 def test_valid_feed_usage_profiles_are_accepted(profile: str) -> None:
     config = parse_run_config(_config_data("feeds", {"usage_profile": profile, "iprep": default_iprep_feed_config()}))
@@ -253,6 +278,7 @@ def test_commercial_profile_selects_only_unrestricted_feeds() -> None:
         "maltrail_mass_scanner",
         "ipsum_level3",
         "netapi_honeypot",
+        "monosans_proxies",
     }
 
 
@@ -268,6 +294,7 @@ def test_non_commercial_profile_selects_unrestricted_and_non_commercial_feeds() 
         "dshield",
         "ipsum_level3",
         "netapi_honeypot",
+        "monosans_proxies",
         "bitwire_outbound",
         "turris",
     }
@@ -292,6 +319,7 @@ def test_usage_profile_respects_individual_feed_switches() -> None:
         "feodotracker",
         "maltrail_mass_scanner",
         "netapi_honeypot",
+        "monosans_proxies",
     }
 
 

@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import gzip
 import io
+import json
 import zipfile
+
+import pytest
 
 from listbot.parsers import (
     decode_payloads,
@@ -55,6 +58,43 @@ def test_dshield_parser_does_not_fall_back_when_ranges_are_too_large() -> None:
     text = "8.8.8.0\t8.8.8.255\t30\n"
 
     assert extract_ipv4_indicators(text, parser="dshield", max_range_hosts=2) == set()
+
+
+def test_proxy_parser_only_extracts_public_ipv4_proxy_hosts() -> None:
+    text = "\n".join([
+        "http://1.1.1.1:8080",
+        "socks5://8.8.8.8:1080",
+        "http://9.9.9.9:secret@4.2.2.2:3128",
+        "http://10.0.0.1:80",
+        "https://[2001:4860:4860::8888]:443",
+        "https://1.1.1.1:99999",
+        "# observed 9.9.9.9",
+    ])
+
+    assert extract_ipv4_indicators(text, parser="proxy_urls") == {"1.1.1.1", "8.8.8.8", "4.2.2.2"}
+
+
+def test_bitcoin_snapshot_parser_uses_only_node_address_keys() -> None:
+    text = json.dumps({
+        "timestamp": 1796196186,
+        "nodes": {
+            "1.1.1.1:8333": [70016, "/Satoshi:9.9.9.9/"],
+            "8.8.8.8:18444": [70016],
+            "10.0.0.1:8333": [70016],
+            "[2001:4860:4860::8888]:8333": [70016],
+            "example.onion:8333": [70016],
+            "4.2.2.2:99999": [70016],
+        },
+        "metadata": {"source": "9.9.9.9"},
+    })
+
+    assert extract_ipv4_indicators(text, parser="bitcoin_nodes") == {"1.1.1.1", "8.8.8.8"}
+
+
+@pytest.mark.parametrize("text", ["<html>8.8.8.8</html>", "{}", '{"nodes": []}'])
+def test_bitcoin_snapshot_parser_rejects_invalid_response(text: str) -> None:
+    with pytest.raises(ValueError):
+        extract_ipv4_indicators(text, parser="bitcoin_nodes")
 
 
 def test_extract_dshield_ranges_filters_interior_non_global_addresses() -> None:

@@ -30,7 +30,7 @@ def default_iprep_feed_config() -> dict[str, bool]:
 
 
 class _ConfigModel(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True, strict=True, validate_default=True)
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True, validate_default=True, hide_input_in_errors=True)
 
 
 class _RunSection(_ConfigModel):
@@ -74,6 +74,7 @@ class _LoggingSection(_ConfigModel):
 
 class _FeedsSection(_ConfigModel):
     usage_profile: FeedUsageProfile = "all"
+    threatfox_auth_key: str = Field(default="", repr=False)
     iprep: dict[str, bool] = Field(default_factory=default_iprep_feed_config)
 
     @field_validator("iprep")
@@ -185,6 +186,7 @@ def merge_run_config(
                 "usage_profile": (
                     feed_usage_profile if feed_usage_profile is not None else config.feeds.usage_profile
                 ),
+                "threatfox_auth_key": config.feeds.threatfox_auth_key,
                 "iprep": dict(config.feeds.iprep),
             },
         }

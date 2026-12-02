@@ -124,25 +124,15 @@ FEED_NOTICES: dict[str, FeedNotice] = {
         "FireHOL-hosted Tor exit snapshot.",
         "FireHOL mirror; upstream license/terms depend on the original Tor-related source.",
     ),
-    "firehol_proxylists": FeedNotice(
-        "FireHOL proxylists",
-        "Open proxy list snapshot.",
-        "FireHOL mirror; upstream proxy-list licenses may vary or be unstated.",
+    "monosans_proxies": FeedNotice(
+        "monosans proxy-list",
+        "Recently checked open HTTP and SOCKS proxy snapshot.",
+        "MIT; Copyright (c) 2022 monosans; https://github.com/monosans/proxy-list/blob/main/LICENSE.",
     ),
-    "firehol_proxyrss": FeedNotice(
-        "FireHOL proxyrss",
-        "Open proxy RSS snapshot.",
-        "FireHOL mirror; upstream proxy-list licenses may vary or be unstated.",
-    ),
-    "firehol_proxyspy": FeedNotice(
-        "FireHOL proxyspy",
-        "ProxySpy-derived open proxy list.",
-        "FireHOL mirror; upstream proxy-list licenses may vary or be unstated.",
-    ),
-    "firehol_web_proxies": FeedNotice(
-        "FireHOL RI web proxies",
-        "Open web proxy indicators.",
-        "FireHOL mirror; upstream proxy-list licenses may vary or be unstated.",
+    "iplocate_proxies": FeedNotice(
+        "IPLocate free-proxy-list",
+        "Recently checked open anonymizing proxy snapshot.",
+        "Repository is MIT; upstream proxy data licensing is not explicitly stated.",
     ),
     "firehol_socks_proxy": FeedNotice(
         "FireHOL socks proxy",
@@ -160,35 +150,10 @@ FEED_NOTICES: dict[str, FeedNotice] = {
         "BotScout spammer snapshot.",
         "FireHOL mirror; upstream BotScout terms apply, explicit feed license not stated in the mirrored file.",
     ),
-    "sblam": FeedNotice(
-        "Sblam blacklist",
-        "HTTP/form spam sources.",
-        "No explicit feed license found; feed labels the data as HTTP/form spam sources.",
-    ),
-    "firehol_bitcoin": FeedNotice(
-        "FireHOL bitcoin nodes",
-        "Bitcoin node enrichment data, not necessarily malicious.",
-        FIREHOL_MIRROR_TERMS,
-    ),
-    "firehol_cruzit": FeedNotice(
-        "FireHOL CruzIT",
-        "Web attack sources.",
-        "FireHOL mirror; upstream source license/terms may vary or be unstated.",
-    ),
-    "firehol_mwdomainlist": FeedNotice(
-        "FireHOL malwaredomainlist",
-        "Malware host IP indicators.",
-        "FireHOL mirror; upstream source license/terms may vary or be unstated.",
-    ),
     "firehol_dshield": FeedNotice(
         "FireHOL DShield 30d",
         "DShield scan-source netset snapshot.",
         "FireHOL mirror of DShield-derived data; DShield publishes CC BY-NC-SA 2.5 terms on its direct feed.",
-    ),
-    "firehol_darklist": FeedNotice(
-        "FireHOL darklist.de",
-        "Generic blacklisted attack sources from darklist.de.",
-        "FireHOL mirror; no explicit darklist.de feed license found in the mirrored file.",
     ),
     "binary_defense_banlist": FeedNotice(
         "Binary Defense ATIF",
@@ -247,6 +212,11 @@ FEED_NOTICES: dict[str, FeedNotice] = {
         "IPv4 addresses that attacked NetAPI honeypot sensors in the last 48 hours.",
         "CC BY 4.0 per https://netapi.com/compromised-ips/; attribution required.",
     ),
+    "btc_nodes": FeedNotice(
+        "BTC Nodes",
+        "Reachable Bitcoin node snapshot; enrichment context, not a maliciousness assertion.",
+        "Public API; no explicit data license found. API is limited to 10 requests per IP per day.",
+    ),
     "dshield": FeedNotice(
         "DShield block list",
         "Top scan-source subnets, parsed from start/end ranges.",
@@ -292,11 +262,6 @@ FEED_NOTICES: dict[str, FeedNotice] = {
         "StopForumSpam networks with large amounts of spambots.",
         "FireHOL mirror; StopForumSpam terms may apply; explicit feed license not stated in the mirrored file.",
     ),
-    "firehol_cleantalk": FeedNotice(
-        "FireHOL CleanTalk",
-        "CleanTalk form spammer snapshot.",
-        "FireHOL mirror; upstream CleanTalk terms apply, explicit feed license not stated in the mirrored file.",
-    ),
     "myip": FeedNotice(
         "MyIP blacklist",
         "Website firewall blacklist archive.",
@@ -339,7 +304,7 @@ IPREP_FEEDS: tuple[Feed, ...] = (
     ),
     Feed(
         "threatfox_ip_port_recent",
-        "https://threatfox.abuse.ch/export/csv/ip-port/recent/",
+        "https://threatfox-api.abuse.ch/api/v1/",
         "malware infra",
     ),
     Feed(
@@ -384,24 +349,17 @@ IPREP_FEEDS: tuple[Feed, ...] = (
         "tor exit",
     ),
     Feed(
-        "firehol_proxylists",
-        "https://iplists.firehol.org/files/proxylists_30d.ipset",
+        "monosans_proxies",
+        "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/all.txt",
         "open proxy",
+        parser="proxy_urls",
+        usage_class="unrestricted",
     ),
     Feed(
-        "firehol_proxyrss",
-        "https://iplists.firehol.org/files/proxyrss_30d.ipset",
+        "iplocate_proxies",
+        "https://raw.githubusercontent.com/iplocate/free-proxy-list/main/all-proxies.txt",
         "open proxy",
-    ),
-    Feed(
-        "firehol_proxyspy",
-        "https://iplists.firehol.org/files/proxyspy_30d.ipset",
-        "open proxy",
-    ),
-    Feed(
-        "firehol_web_proxies",
-        "https://iplists.firehol.org/files/ri_web_proxies_30d.ipset",
-        "open proxy",
+        parser="proxy_urls",
     ),
     Feed(
         "firehol_socks_proxy",
@@ -419,33 +377,11 @@ IPREP_FEEDS: tuple[Feed, ...] = (
         "https://iplists.firehol.org/files/botscout_30d.ipset",
         "form spammer",
     ),
-    Feed("sblam", "https://sblam.com/blacklist.txt", "form spammer"),
-    Feed(
-        "firehol_bitcoin",
-        "https://iplists.firehol.org/files/bitcoin_nodes_30d.ipset",
-        "bitcoin node",
-    ),
-    Feed(
-        "firehol_cruzit",
-        "https://iplists.firehol.org/files/cruzit_web_attacks.ipset",
-        "web attacker",
-    ),
-    Feed(
-        "firehol_mwdomainlist",
-        "https://iplists.firehol.org/files/malwaredomainlist.ipset",
-        "malware host",
-    ),
     Feed(
         "firehol_dshield",
         "https://iplists.firehol.org/files/dshield_30d.netset",
         "scan source",
         usage_class="non_commercial",
-    ),
-    Feed(
-        "firehol_darklist",
-        "https://iplists.firehol.org/files/darklist_de.netset",
-        "attack source",
-        max_network_hosts=200_000,
     ),
     Feed(
         "binary_defense_banlist",
@@ -544,11 +480,6 @@ IPREP_FEEDS: tuple[Feed, ...] = (
         "https://iplists.firehol.org/files/firehol_abusers_30d.netset",
         "web abuse",
     ),
-    Feed(
-        "firehol_cleantalk",
-        "https://iplists.firehol.org/files/cleantalk_30d.ipset",
-        "form spammer",
-    ),
     Feed("myip", "https://myip.ms/files/blacklist/general/full_blacklist_database.zip", "web blacklist"),
     Feed(
         "bitwire_outbound",
@@ -573,6 +504,12 @@ IPREP_FEEDS: tuple[Feed, ...] = (
         "https://netapi.com/api2/?method=compromised&dataset_type=ip",
         "attack source",
         usage_class="unrestricted",
+    ),
+    Feed(
+        "btc_nodes",
+        "https://btcnodes.io/api/v1/snapshots/latest/",
+        "bitcoin node",
+        parser="bitcoin_nodes",
     ),
     Feed(
         "firehol_anonymous",

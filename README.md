@@ -374,6 +374,8 @@ cache_max_age = "6h"
 # all, commercial, or non-commercial.
 # all is an operational choice, not a legal clearance.
 usage_profile = "all"
+# Leave empty to skip ThreatFox; keep the actual key in a private config.
+threatfox_auth_key = ""
 
 [feeds.iprep]
 # The real config.toml lists every IPREP feed explicitly.
@@ -398,7 +400,24 @@ cache entry avoids a network request and reuses the raw upstream payload. When a
 cache entry is older than `cache_max_age`, listbot deletes it before attempting a
 fresh download. There is no stale fallback: if the refresh fails, the feed is
 handled like any other failed download. Cache durations must be positive values
-with `m`, `h`, or `d` suffixes, for example `30m`, `6h`, or `2d`.
+with `m`, `h`, or `d` suffixes, for example `30m`, `6h`, or `2d`. ThreatFox
+uses its authenticated API directly and is not cached; each enabled run with a
+key makes an API request.
+
+`threatfox_ip_port_recent` is enabled by default. Set
+`[feeds].threatfox_auth_key` to an [abuse.ch Auth-Key](https://auth.abuse.ch/)
+to request IP:port IOCs first seen in the last seven days. Without a key the
+feed is reported as skipped, not failed. The key is sent in an HTTP header,
+never in feed URLs or generated NOTICE files. Store it in a private config
+outside the repository with restrictive permissions; do not commit it.
+[abuse.ch terms](https://abuse.ch/terms-of-use/) apply, including fair-use
+limits and possible commercial subscription requirements.
+
+The proxy feeds and BTC Nodes provide current snapshots, not 30-day histories.
+The default six-hour cache can delay updates. BTC Nodes limits its API to
+10 requests per source IP per day; frequent runs with `--no-cache` or shared
+NAT addresses can exceed that limit. Its data license has not been established,
+and its `bitcoin node` tag is enrichment context, not a maliciousness assertion.
 
 `bz2_dir` is an optional second target for the compressed maps. When it is
 set, `run`, `gen-cve`, and `gen-iprep` copy their `.bz2` files there in addition
@@ -430,6 +449,9 @@ The `[feeds.iprep]` section is intentionally strict. When a config file is
 loaded, every known IP reputation feed must be present as `true` or `false`.
 Unknown feed IDs and missing feed IDs are rejected so feed changes are explicit.
 Without a config file, listbot uses the built-in default feed set.
+After upgrading, remove retired feed IDs from existing configuration files and
+review the updated `config.toml`. Removing feeds can reduce the IP count; check
+the configured minimum before publishing.
 
 The global `[feeds].usage_profile` filter is applied after the individual
 feed booleans:
@@ -514,7 +536,7 @@ Usage classes used by the profile filter:
 
 Initial conservative classification:
 
-- `unrestricted`: `feodotracker`, `maltrail_mass_scanner`, `ipsum_level3`, `netapi_honeypot`
+- `unrestricted`: `feodotracker`, `maltrail_mass_scanner`, `ipsum_level3`, `netapi_honeypot`, `monosans_proxies`
 - `non_commercial`: `firehol_dshield`, `dshield`, `bitwire_outbound`, `turris`
 - `restricted`: `binary_defense_banlist`
 - `unknown`: all other IP reputation feeds
@@ -522,7 +544,7 @@ Initial conservative classification:
 | Feed ID | Source | Tag | Purpose and notes | Upstream license / terms |
 | --- | --- | --- | --- | --- |
 | `feodotracker` | [abuse.ch Feodo Tracker](https://feodotracker.abuse.ch/downloads/ipblocklist.txt) | `botnet C2` | Botnet C2 IP blocklist. | [abuse.ch Terms of Use](https://abuse.ch/terms-of-use/); Feodo documents vendor use for commercial and non-commercial purposes. |
-| `threatfox_ip_port_recent` | [abuse.ch ThreatFox](https://threatfox.abuse.ch/export/csv/ip-port/recent/) | `malware infra` | Recent `ip:port` malware infrastructure and botnet C2 IOCs. | [abuse.ch Terms of Use](https://abuse.ch/terms-of-use/); no separate SPDX-style data license stated. |
+| `threatfox_ip_port_recent` | [abuse.ch ThreatFox](https://threatfox.abuse.ch/api/) | `malware infra` | Recent `ip:port` malware infrastructure and botnet C2 IOCs. | [abuse.ch Terms of Use](https://abuse.ch/terms-of-use/); no separate SPDX-style data license stated. |
 | `neo23x0_c2` | [Neo23x0 signature-base](https://raw.githubusercontent.com/Neo23x0/signature-base/master/iocs/c2-iocs.txt) | `C2 server` | C2 indicators from the public signature-base IOC set. | [Detection Rule License 1.1](https://raw.githubusercontent.com/Neo23x0/signature-base/master/LICENSE). |
 | `cybercrime_tracker` | [CyberCrime Tracker](https://cybercrime-tracker.net/all.php) | `malware infra` | Cybercrime and malware infrastructure indicators. | No explicit feed license found. |
 | `firehol_webclient` | [FireHOL webclient](https://iplists.firehol.org/files/firehol_webclient.netset) | `malware infra` | Malware infrastructure destinations a web client should not contact. | FireHOL aggregate/mirror; upstream list licenses may vary. FireHOL asks users to check each source site. |
@@ -531,20 +553,13 @@ Initial conservative classification:
 | `tor_bulk_exit` | [Tor bulk exit list](https://check.torproject.org/torbulkexitlist) | `tor exit` | Current Tor exits. | Tor Project exit-list service; no explicit data license found on the feed endpoint. |
 | `tor_exit_addresses` | [Tor exit addresses](https://check.torproject.org/exit-addresses) | `tor exit` | TorDNSEL-style exit address data. | Tor Project exit-list service; no explicit data license found on the feed endpoint. |
 | `firehol_dm_tor` | [FireHOL dm_tor](https://iplists.firehol.org/files/dm_tor.ipset) | `tor exit` | FireHOL-hosted Tor exit snapshot. | FireHOL mirror; upstream license/terms depend on the original Tor-related source. |
-| `firehol_proxylists` | [FireHOL proxylists](https://iplists.firehol.org/files/proxylists_30d.ipset) | `open proxy` | Open proxy list snapshot. | FireHOL mirror; upstream proxy-list licenses may vary or be unstated. |
-| `firehol_proxyrss` | [FireHOL proxyrss](https://iplists.firehol.org/files/proxyrss_30d.ipset) | `open proxy` | Open proxy RSS snapshot. | FireHOL mirror; upstream proxy-list licenses may vary or be unstated. |
-| `firehol_proxyspy` | [FireHOL proxyspy](https://iplists.firehol.org/files/proxyspy_30d.ipset) | `open proxy` | ProxySpy-derived open proxy list. | FireHOL mirror; upstream proxy-list licenses may vary or be unstated. |
-| `firehol_web_proxies` | [FireHOL RI web proxies](https://iplists.firehol.org/files/ri_web_proxies_30d.ipset) | `open proxy` | Open web proxy indicators. | FireHOL mirror; upstream proxy-list licenses may vary or be unstated. |
+| `monosans_proxies` | [monosans proxy-list](https://github.com/monosans/proxy-list) | `open proxy` | Recently checked open HTTP and SOCKS proxies. | Proxy lists: [MIT](https://github.com/monosans/proxy-list/blob/main/LICENSE), Copyright (c) 2022 monosans. |
+| `iplocate_proxies` | [IPLocate free-proxy-list](https://github.com/iplocate/free-proxy-list) | `open proxy` | Recently checked open anonymizing proxies. | Repository is [MIT](https://github.com/iplocate/free-proxy-list/blob/main/LICENSE); upstream proxy data licensing is not explicitly stated. |
 | `firehol_socks_proxy` | [FireHOL socks proxy](https://iplists.firehol.org/files/socks_proxy_30d.ipset) | `open proxy` | Open SOCKS proxy indicators. | FireHOL mirror; upstream proxy-list licenses may vary or be unstated. |
 | `firehol_sslproxies` | [FireHOL SSL proxies](https://iplists.firehol.org/files/sslproxies_30d.ipset) | `open proxy` | Open SSL proxy indicators. | FireHOL mirror; upstream proxy-list licenses may vary or be unstated. |
 | `spys` | [spys.me proxy list](https://spys.me/proxy.txt) | `open proxy` | Open proxy list. | No explicit feed license found. |
 | `firehol_botscout` | [FireHOL BotScout](https://iplists.firehol.org/files/botscout_30d.ipset) | `form spammer` | BotScout spammer snapshot. | FireHOL mirror; upstream BotScout terms apply, explicit feed license not stated in the mirrored file. |
-| `sblam` | [Sblam blacklist](https://sblam.com/blacklist.txt) | `form spammer` | HTTP/form spam sources. | No explicit feed license found; feed labels the data as HTTP/form spam sources. |
-| `firehol_bitcoin` | [FireHOL bitcoin nodes](https://iplists.firehol.org/files/bitcoin_nodes_30d.ipset) | `bitcoin node` | Bitcoin node enrichment data, not necessarily malicious. | FireHOL mirror; upstream source license/terms may vary. |
-| `firehol_cruzit` | [FireHOL CruzIT](https://iplists.firehol.org/files/cruzit_web_attacks.ipset) | `web attacker` | Web attack sources. | FireHOL mirror; upstream source license/terms may vary or be unstated. |
-| `firehol_mwdomainlist` | [FireHOL malwaredomainlist](https://iplists.firehol.org/files/malwaredomainlist.ipset) | `malware host` | Malware host IP indicators. | FireHOL mirror; upstream source license/terms may vary or be unstated. |
 | `firehol_dshield` | [FireHOL DShield 30d](https://iplists.firehol.org/files/dshield_30d.netset) | `scan source` | DShield scan-source netset snapshot. | FireHOL mirror of DShield-derived data; DShield publishes CC BY-NC-SA 2.5 terms on its direct feed. |
-| `firehol_darklist` | [FireHOL darklist.de](https://iplists.firehol.org/files/darklist_de.netset) | `attack source` | Generic blacklisted attack sources from darklist.de. | FireHOL mirror; no explicit darklist.de feed license found in the mirrored file. |
 | `binary_defense_banlist` | [Binary Defense ATIF](https://www.binarydefense.com/banlist.txt) | `bad reputation` | Public bad-reputation banlist. | Public use only; commercial resale or fee-based services are prohibited in the feed header. |
 | `firehol_blocklist_de_apache` | [FireHOL blocklist.de apache](https://iplists.firehol.org/files/blocklist_de_apache.ipset) | `web attacker` | blocklist.de Apache and web-service abuse sources. | FireHOL mirror of blocklist.de apache feed; blocklist.de export terms apply. |
 | `firehol_blocklist_de_bots` | [FireHOL blocklist.de bots](https://iplists.firehol.org/files/blocklist_de_bots.ipset) | `bot activity` | blocklist.de bot activity sources. | FireHOL mirror of blocklist.de bots feed; blocklist.de export terms apply. |
@@ -566,13 +581,13 @@ Initial conservative classification:
 | `firehol_stopforumspam_30d` | [FireHOL StopForumSpam 30d](https://iplists.firehol.org/files/stopforumspam_30d.ipset) | `forum spammer` | Forum spammer IPs seen in the last 30 days. | FireHOL mirror; StopForumSpam terms may apply; explicit feed license not stated in the mirrored file. |
 | `firehol_stopforumspam_toxic` | [FireHOL StopForumSpam toxic](https://iplists.firehol.org/files/stopforumspam_toxic.netset) | `spam network` | StopForumSpam networks with large amounts of spambots. | FireHOL mirror; StopForumSpam terms may apply; explicit feed license not stated in the mirrored file. |
 | `firehol_abusers_30d` | [FireHOL abusers 30d](https://iplists.firehol.org/files/firehol_abusers_30d.netset) | `web abuse` | Recent web abuse aggregate. | FireHOL aggregate/mirror; upstream licenses vary. |
-| `firehol_cleantalk` | [FireHOL CleanTalk](https://iplists.firehol.org/files/cleantalk_30d.ipset) | `form spammer` | CleanTalk form spammer snapshot. | FireHOL mirror; upstream CleanTalk terms apply, explicit feed license not stated in the mirrored file. |
 | `myip` | [MyIP blacklist](https://myip.ms/files/blacklist/general/full_blacklist_database.zip) | `web blacklist` | Website firewall blacklist archive. | MyIP.ms publishes the download for website firewall use; no explicit data license found. |
 | `bitwire_outbound` | [Bitwire IP blocklist](https://raw.githubusercontent.com/bitwire-it/ipblocklist/main/outbound.txt) | `bad reputation` | Aggregated outbound blocklist. | Aggregated data is [CC BY-NC-SA 4.0](https://github.com/bitwire-it/ipblocklist#license) and subject to original provider licenses; Bitwire code is MIT. |
 | `botvrij` | [Botvrij IOC list](https://www.botvrij.eu/data/ioclist.ip-dst.raw) | `threat IOC` | Threat IOC destination IPs. | Botvrij describes the data as open-source IOCs; no explicit SPDX-style data license found. |
 | `alienvault_reputation` | [AlienVault reputation](https://reputation.alienvault.com/reputation.generic) | `bad reputation` | AlienVault IP reputation database. | AlienVault/LevelBlue OTX terms may apply; no explicit license in the feed header. |
 | `turris` | [Turris Sentinel Greylist](https://view.sentinel.turris.cz/greylist-data/greylist-latest.csv) | `service abuse` | Turris Sentinel service-abuse greylist data. | [CC BY-NC-SA 4.0](https://view.sentinel.turris.cz/greylist-data/LICENSE.txt); commercial offerings require contacting CZ.NIC. |
 | `netapi_honeypot` | [NetAPI honeypot attackers](https://netapi.com/api2/?method=compromised&dataset_type=ip) | `attack source` | IPv4 addresses that attacked NetAPI honeypot sensors in the last 48 hours, regenerated hourly. | [CC BY 4.0](https://netapi.com/compromised-ips/); attribution required. |
+| `btc_nodes` | [BTC Nodes](https://btcnodes.io/api/) | `bitcoin node` | Current reachable Bitcoin node snapshot; not a maliciousness assertion. | Public API; no explicit data license found. Limited to 10 requests per source IP per day. |
 | `firehol_anonymous` | [FireHOL anonymous](https://iplists.firehol.org/files/firehol_anonymous.netset) | `anonymizer` | Large anonymizer aggregate including Tor and open proxy sources; enrichment context, not a malware assertion. | FireHOL aggregate/mirror; upstream anonymizer-list licenses may vary. |
 
 The CVE map uses Emerging Threats Open `sid-msg.map`. The ET Open license file

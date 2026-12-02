@@ -3,7 +3,9 @@ from __future__ import annotations
 import gzip
 import ipaddress
 import io
+import json
 import re
+import urllib.parse
 import zipfile
 from collections.abc import Iterable
 
@@ -35,12 +37,52 @@ def extract_ipv4_indicators(
     max_range_hosts: int = 65_536,
     parser: str = "generic",
 ) -> set[str]:
+    if parser == "proxy_urls":
+        return extract_proxy_urls(text)
+    if parser == "bitcoin_nodes":
+        return extract_bitcoin_nodes(text)
     if parser == "dshield":
         ranged = extract_dshield_ranges(text, max_range_hosts=max_range_hosts)
         if ranged or _has_dshield_range_lines(text):
             return ranged
 
     return extract_generic_ipv4s(text, max_network_hosts=max_network_hosts)
+
+
+def extract_proxy_urls(text: str) -> set[str]:
+    indicators: set[str] = set()
+    for line in text.splitlines():
+        try:
+            url = urllib.parse.urlsplit(line.strip())
+            if url.scheme not in {"http", "https", "socks4", "socks5"} or not url.port:
+                continue
+            if url.path or url.query or url.fragment:
+                continue
+            ip = _parse_ip(url.hostname or "")
+        except ValueError:
+            continue
+        if ip is not None:
+            indicators.add(str(ip))
+    return indicators
+
+
+def extract_bitcoin_nodes(text: str) -> set[str]:
+    try:
+        snapshot = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError("Invalid Bitcoin node snapshot") from exc
+    if not isinstance(snapshot, dict) or not isinstance(snapshot.get("nodes"), dict):
+        raise ValueError("Invalid Bitcoin node snapshot")
+
+    indicators: set[str] = set()
+    for address in snapshot["nodes"]:
+        host, separator, port = address.rpartition(":")
+        if not separator or not port.isascii() or not port.isdigit() or not 1 <= int(port) <= 65535:
+            continue
+        ip = _parse_ip(host)
+        if ip is not None:
+            indicators.add(str(ip))
+    return indicators
 
 
 def extract_generic_ipv4s(text: str, *, max_network_hosts: int = 65_536) -> set[str]:
