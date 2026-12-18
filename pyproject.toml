@@ -24,7 +24,7 @@ listbot = "listbot.cli:main"
 
 [dependency-groups]
 dev = [
-    "pytest>=8.2",
+    "pytest>=9.2.0",
 ]
 
 [tool.hatch.build.targets.wheel]
