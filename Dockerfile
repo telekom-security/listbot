@@ -1,8 +1,11 @@
 # syntax=docker/dockerfile:1.7
 
+# Separate stage so Dependabot can bump uv, which also pins the Python patch release.
+FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
+
 FROM debian:trixie-slim AS builder
 
-COPY --from=ghcr.io/astral-sh/uv:0.11.19 /uv /usr/local/bin/uv
+COPY --from=uv /uv /usr/local/bin/uv
 
 ARG LISTBOT_UID=1000
 
@@ -27,12 +30,12 @@ RUN uv sync --frozen --no-dev --no-editable
 
 # Remove what the runtime never uses.
 RUN rm -rf /opt/python/*/bin/pip* \
-        /opt/python/*/lib/python3.14/site-packages/pip* \
-        /opt/python/*/lib/python3.14/ensurepip \
-        /opt/python/*/lib/python3.14/test \
-        /opt/python/*/lib/python3.14/idlelib \
-        /opt/python/*/lib/python3.14/tkinter \
-        /opt/python/*/lib/python3.14/turtledemo \
+        /opt/python/*/lib/python3.*/site-packages/pip* \
+        /opt/python/*/lib/python3.*/ensurepip \
+        /opt/python/*/lib/python3.*/test \
+        /opt/python/*/lib/python3.*/idlelib \
+        /opt/python/*/lib/python3.*/tkinter \
+        /opt/python/*/lib/python3.*/turtledemo \
     && mkdir -p /rootfs/config /rootfs/data /rootfs/cache/listbot \
     && chown -R "${LISTBOT_UID}:0" /rootfs \
     && chmod -R g=u /rootfs
@@ -43,7 +46,8 @@ FROM gcr.io/distroless/cc-debian13 AS runtime
 ARG LISTBOT_UID=1000
 ARG LISTBOT_GID=1000
 
-ENV PYTHONDONTWRITEBYTECODE=1 \
+ENV PATH="/app/.venv/bin:${PATH}" \
+    PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 
@@ -54,9 +58,7 @@ COPY --from=builder /app/.venv /app/.venv
 
 # Numeric so Kubernetes runAsNonRoot can verify it. Writable dirs are owned by
 # group 0 as well, so pods running with an arbitrary UID in group 0 still work.
-COPY --from=builder --chown=${LISTBOT_UID}:0 /rootfs/config /config
-COPY --from=builder --chown=${LISTBOT_UID}:0 /rootfs/data /data
-COPY --from=builder --chown=${LISTBOT_UID}:0 /rootfs/cache /cache
+COPY --from=builder --chown=${LISTBOT_UID}:0 /rootfs/ /
 COPY --chown=${LISTBOT_UID}:0 config.toml /config/listbot.toml
 
 USER ${LISTBOT_UID}:${LISTBOT_GID}

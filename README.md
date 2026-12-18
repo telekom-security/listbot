@@ -159,7 +159,8 @@ when those paths are volumes.
 
 The published image uses a distroless base. A weekly build rebuilds it on the
 newest base image and overwrites `latest`; `x.y.z` tags are built once per
-release. For production, pin the image digest.
+release. Python patch releases follow the pinned uv version, which Dependabot
+keeps current. For production, pin the image digest.
 
 ### Option 4: Kubernetes
 
